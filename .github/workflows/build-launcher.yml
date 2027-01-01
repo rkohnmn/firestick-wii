@@ -1,12 +1,9 @@
 name: Build Wii launcher APK
 on:
   workflow_dispatch:
+  pull_request:
   push:
     branches: [main]
-    paths:
-      - 'scripts/prepare-launcher.ps1'
-      - 'third_party/**'
-      - '.github/workflows/build-launcher.yml'
 jobs:
   android:
     runs-on: windows-latest

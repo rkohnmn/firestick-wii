@@ -2,7 +2,7 @@
 
 For complete technical logs and evidence, refer to [reports/TEST-REPORT.md](../reports/TEST-REPORT.md).
 
-### Automated Suite (Executed locally via `scripts/test-suite.ps1` — 33/33 PASS)
+### Automated Suite (Executed locally via `scripts/test-suite.ps1` — 37/37 PASS)
 | Category | Scope | Result |
 |---|---|:---:|
 | Syntax & AST | All 15 PowerShell `.ps1` scripts validated | **PASS** |

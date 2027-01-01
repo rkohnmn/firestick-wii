@@ -24,15 +24,13 @@ if (Test-Path $log) {
   $pkgs = @($journalLines | ForEach-Object { $_.Trim() } | Where-Object { $_ -cmatch '^[A-Za-z][A-Za-z0-9_.]+$' } | Select-Object -Unique)
   $failed = @()
   foreach($pkg in $pkgs) {
-    $prev = $ErrorActionPreference
-    $ErrorActionPreference = 'Continue'
     try {
-      $out = & adb -s $script:AdbSerial shell pm enable --user 0 $pkg 2>&1
-    } finally {
-      $ErrorActionPreference = $prev
+      $out = @(Shell @('pm','enable','--user','0',$pkg))
+    } catch {
+      $out = @($_.Exception.Message)
     }
     Write-Host "$pkg : $($out -join ' ')"
-    if ($LASTEXITCODE -ne 0 -or ($out -join ' ') -match 'Exception|Error|Failure|Failed|Unknown package') {
+    if (($out -join ' ') -match 'Exception|Error|Failure|Failed|Unknown package|failed \(') {
       Write-Warning "Failed to enable $pkg"
       $failed += $pkg
     }
@@ -44,8 +42,8 @@ if (Test-Path $log) {
     Write-Warning "Some packages could not be enabled: $($failed -join ', '). Recovery log retained at $log."
   }
 }
-$home=(Join-Path $state 'previous-home.txt')
-if (Test-Path $home) {
+$previousHomeFile=(Join-Path $state 'previous-home.txt')
+if (Test-Path $previousHomeFile) {
   $homeSerial=Join-Path $state 'previous-home-device.txt'
   $homeFingerprint=Join-Path $state 'previous-home-fingerprint.txt'
   if (-not (Test-Path $homeSerial) -and -not (Test-Path $homeFingerprint)) {
@@ -56,7 +54,7 @@ if (Test-Path $home) {
           (Get-Content -Raw $homeFingerprint).Trim() -cne (GetProp 'ro.build.fingerprint')) {
     throw 'Original-HOME backup belongs to another device/firmware. Refusing HOME change.'
   }
-  $line=@(Get-Content $home | Where-Object { $_ -match '^[A-Za-z0-9_.]+/[A-Za-z0-9_.$]+$' } | Select-Object -Last 1)
+  $line=@(Get-Content $previousHomeFile | Where-Object { $_ -match '^[A-Za-z0-9_.]+/[A-Za-z0-9_.$]+$' } | Select-Object -Last 1)
   if ($line.Count) {
     Write-Host "Previously resolved Home: $($line[0])"
     ConfirmLiteral 'Attempt to restore original Home selection?' 'HOME'

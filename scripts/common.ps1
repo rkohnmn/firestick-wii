@@ -5,6 +5,8 @@ $script:AdbSerial = $null
 if (-not (Test-Path Variable:\LASTEXITCODE)) { $global:LASTEXITCODE = 0 }
 function Say([string]$Text) { Write-Host "[firestick-wii] $Text" -ForegroundColor Cyan }
 function Need([string]$Name) {
+  # Mock ADB tests never invoke the real binary; requiring it hid scenario failures.
+  if ($Name -eq 'adb' -and (Test-Path Variable:\global:MockAdbHandler) -and $global:MockAdbHandler) { return }
   if (-not (Get-Command $Name -ErrorAction SilentlyContinue)) {
     if ($Name -eq 'adb') {
       $candidates = @(
