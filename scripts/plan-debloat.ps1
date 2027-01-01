@@ -10,15 +10,15 @@ $disabled=@(Shell @('pm','list','packages','-d') | ForEach-Object { ($_ -replace
 $thirdParty=@(Shell @('pm','list','packages','-3') | ForEach-Object { ($_ -replace '^package:','').Trim() })
 $protected=@(Get-Content $never | ForEach-Object { ($_ -split '#')[0].Trim() } | Where-Object { $_ -match '^[a-zA-Z][A-Za-z0-9_.]+$' })
 $stock=@('com.amazon.vizzini','com.amazon.vizzini.ftvcds','com.amazon.cloud9')
-$knownCritical=@('com.amazon.firehomestarter','com.amazon.tv.launcher','com.amazon.device.software.ota', 'com.amazon.tv.settings','com.amazon.venezia','com.amazon.avod.thirdpartyclient')
+$knownCritical=@('com.amazon.firehomestarter','com.amazon.tv.launcher','com.amazon.device.software.ota', 'com.amazon.tv.settings','com.amazon.tv.settings.v2','com.amazon.tv.settings.core','com.amazon.venezia','com.amazon.avod.thirdpartyclient','com.amazon.device.rdm')
 $protected += $knownCritical + $stock + $thirdParty + @('io.github.firestickwii','com.phlox.tvwebbrowser')
 $plan=@()
 foreach ($line in (Get-Content $list)) {
   $name=($line -split '#')[0].Trim()
   if ($name -notmatch '^[a-zA-Z][a-zA-Z0-9_.]+$') { continue }
   if ($installed -notcontains $name -or $disabled -contains $name -or $protected -contains $name) { continue }
-  if ($name -match '(?i)(bluetooth|wifi|remote|settings|webview|casting|mirroring|launcher|appstore|inputmethod|cec|vizzini)') { continue }
-  if (-not $IncludeOtaHelpers -and $name -match '(?i)(ota|forcedotaupdate|firebat)') { continue }
+  if ($name -match '(?i)(bluetooth|wi.?fi|remote|settings|webview|casting|mirroring|launcher|appstore|inputmethod|cec|vizzini|silk|systemui)') { continue }
+  if (-not $IncludeOtaHelpers -and $name -match '(?i)(ota|forcedotaupdate|firebat|update)') { continue }
   $category=if($name -match '(?i)(alexa|\.aca$|audiohome|rtcsession)') {'Alexa'} elseif($name -match '(?i)(acr|ad|promo|recommend|tahoe|sneakpeek)') {'Ads'} else {'Optional debloat'}
   $plan += [pscustomobject]@{Package=$name;Category=$category}
 }

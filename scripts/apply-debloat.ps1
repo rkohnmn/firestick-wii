@@ -31,7 +31,7 @@ if (-not (Test-Path $catalogPath) -or -not (Test-Path $neverPath)) { throw 'Debl
 $catalog=@(Get-Content $catalogPath | ForEach-Object { ($_ -split '#')[0].Trim() } | Where-Object { $_ -cmatch '^[A-Za-z][A-Za-z0-9_.]+$' })
 $never=@(Get-Content $neverPath | ForEach-Object { ($_ -split '#')[0].Trim() } | Where-Object { $_ -cmatch '^[A-Za-z][A-Za-z0-9_.]+$' })
 $thirdParty=@(Shell @('pm','list','packages','-3') | ForEach-Object { ($_ -replace '^package:','').Trim() })
-$critical=@('com.amazon.firehomestarter','com.amazon.tv.launcher','com.amazon.device.software.ota','com.amazon.tv.settings','com.amazon.venezia','com.amazon.avod.thirdpartyclient','com.amazon.vizzini','com.amazon.vizzini.ftvcds','com.amazon.cloud9','io.github.firestickwii','com.phlox.tvwebbrowser')
+$critical=@('com.amazon.firehomestarter','com.amazon.tv.launcher','com.amazon.device.software.ota','com.amazon.tv.settings','com.amazon.tv.settings.v2','com.amazon.tv.settings.core','com.amazon.venezia','com.amazon.avod.thirdpartyclient','com.amazon.vizzini','com.amazon.vizzini.ftvcds','com.amazon.cloud9','com.amazon.device.rdm','io.github.firestickwii','com.phlox.tvwebbrowser')
 $seen=[System.Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
 $hasOta=$false
 foreach($item in $items) {
@@ -68,9 +68,14 @@ try {
     if ($allPackages -notcontains $pkg -or $currentlyDisabled -contains $pkg) { continue }
     # First journal intent before modification to ensure recovery is available if the process crashes.
     $writer.WriteLine($pkg);$writer.Flush()
-    $result=& adb -s $script:AdbSerial shell pm disable-user --user 0 $pkg 2>&1
+    try {
+      $result=@(Shell @('pm','disable-user','--user','0',$pkg))
+    } catch {
+      Write-Warning "Cannot disable $pkg; stopping. The journal can restore everything attempted so far."
+      throw "Package change failed for $pkg : $($_.Exception.Message)"
+    }
     Write-Host "$pkg : $($result -join ' ')"
-    if ($LASTEXITCODE -ne 0 -or ($result -join ' ') -match 'Exception|Error|Failure|Failed|Cannot disable|Unknown package') {
+    if (($result -join ' ') -match 'Exception|Error|Failure|Failed|Cannot disable|Unknown package') {
       Write-Warning "Cannot disable $pkg; stopping. The journal can restore everything attempted so far."
       throw "Package change failed for $pkg"
     }

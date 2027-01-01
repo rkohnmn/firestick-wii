@@ -142,7 +142,7 @@ The automated wizard walks through seven explicit safety gates:
 ### 1. Wii TV Launcher (`io.github.firestickwii`)
 - **Upstream Source**: Based on [wii-tv](https://github.com/MauroProto/wii-tv) by MauroProto (MIT License).
 - **Custom Application ID**: Configured with `io.github.firestickwii` to avoid package collisions.
-- **Fire TV Settings Intent Fallback**: Automatically falls back from `android.settings.LEANBACK_SETTINGS` to `com.amazon.tv.settings` or `Settings.ACTION_SETTINGS`.
+- **Fire TV Settings Intent Fallback**: Opens Fire TV Settings with `ACTION_MAIN` + `android.intent.category.LEANBACK_SETTINGS`, then falls back to `com.amazon.tv.settings.v2` / `com.amazon.tv.settings` or `Settings.ACTION_SETTINGS`.
 - **Hybrid App Discovery**: Discovers both Android TV Leanback activities and standard launcher apps (allowing TV Bro and side-loaded tools to appear cleanly).
 - **Resource Optimization**: Configured with reduced motion, disabled background dithering, and disabled heavy card animations for lag-free rendering on Fire Stick processors.
 
@@ -176,7 +176,7 @@ Each step can be executed individually from PowerShell:
 # 1. Diagnose connection and verify ADB state (read-only):
 powershell -File .\scripts\diagnose.ps1 -FireTvIp 192.168.1.50
 
-# 2. Run the comprehensive automated test suite (33 unit & mock tests):
+# 2. Run the comprehensive automated test suite (37 unit & mock tests):
 powershell -File .\scripts\test-suite.ps1
 
 # 3. Fetch and vendor upstream third-party sources:
@@ -283,7 +283,7 @@ firestick-wii/
 │   ├── SAFETY.md                 # Detailed safety bounds & limits
 │   └── TEST-MATRIX.md            # Hardware & feature test verification matrix
 ├── reports/
-│   └── TEST-REPORT.md            # Technical acceptance test report (33/33 tests passed)
+│   └── TEST-REPORT.md            # Technical acceptance test report (historical 33/33 run)
 ├── scripts/
 │   ├── activate-home.ps1         # Standard Android HOME assignment attempt
 │   ├── apply-debloat.ps1         # Gated debloat execution with logging
@@ -297,7 +297,7 @@ firestick-wii/
 │   ├── restore.ps1               # Rollback engine to re-enable altered packages
 │   ├── self-test.ps1             # Local static configuration checker
 │   ├── setup-android-sdk.ps1     # Automated local Android SDK bootstrapper (API 34)
-│   ├── test-suite.ps1            # 33-test automated test suite with full mock ADB simulation
+│   ├── test-suite.ps1            # Automated test suite with full mock ADB simulation
 │   └── verify.ps1                # Verifies device state post-install
 ├── third_party/                  # Vendored upstream sources (MIT licensed)
 │   ├── dumbtv/                   # Upstream package list snapshot

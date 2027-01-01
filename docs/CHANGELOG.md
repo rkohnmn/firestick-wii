@@ -4,6 +4,16 @@ All notable changes, bug fixes, automated test additions, and build pipeline enh
 
 ---
 
+## [1.1.1] - 2027-01-01
+
+### Bug fixes
+- Open Fire TV Settings with `ACTION_MAIN` + `android.intent.category.LEANBACK_SETTINGS` instead of the invalid action `android.settings.LEANBACK_SETTINGS`, and declare package-visibility queries for Amazon Settings.
+- Route `apply-debloat.ps1` and `restore.ps1` package changes through the shared ADB runner so stderr, exit codes, and mock tests behave consistently.
+- Stop assigning the read-only `$HOME` automatic variable in `restore.ps1` and `verify.ps1`, which crashed those scripts on PowerShell 7.
+- Run GitHub Actions on pull requests and on every `main` push, not only a narrow path filter.
+
+---
+
 ## [1.1.0] - 2026-10-22
 
 ### 🚀 Major Enhancements & New Features

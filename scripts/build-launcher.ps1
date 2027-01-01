@@ -82,7 +82,7 @@ Say "Using JDK at: $env:JAVA_HOME"
 # Resolve Android SDK
 if (-not $env:ANDROID_HOME) {
   $sdkCandidates = @(
-    (Join-Path $env:LOCALAPPDATA 'Android\Sdk'),
+    $(if ($env:LOCALAPPDATA) { Join-Path $env:LOCALAPPDATA 'Android\Sdk' }),
     'C:\Android\android-sdk',
     'C:\Android\Sdk'
   )

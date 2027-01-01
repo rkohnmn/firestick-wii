@@ -43,7 +43,10 @@ Write-Host "==========================================================" -Foregro
 # CATEGORY 1: PowerShell Syntax and Compatibility Check
 # ---------------------------------------------------------
 Write-Host "`n[1/5] Checking PowerShell Scripts Syntax & AST..." -ForegroundColor Magenta
-$psScripts = Get-ChildItem -Path $script:Root -Filter '*.ps1' -Recurse | Where-Object { $_.FullName -notmatch '\\third_party\\|\\build\\' }
+$psScripts = Get-ChildItem -Path $script:Root -Filter '*.ps1' -Recurse | Where-Object {
+  $rel = $_.FullName.Substring($script:Root.Length).TrimStart('\','/')
+  $rel -notmatch '^(third_party|build)[\\/]'
+}
 
 foreach ($scriptFile in $psScripts) {
   $relPath = $scriptFile.FullName.Substring($script:Root.Length + 1)
@@ -113,9 +116,11 @@ try {
   $transformedConfig = Join-Path $script:Root 'build/wii-tv/launcher/app/src/main/res/values/config.xml'
   $transformedJava = Join-Path $script:Root 'build/wii-tv/launcher/app/src/main/java/com/gathin/tvhome/WiiMenuActivity.java'
   $transformedGradle = Join-Path $script:Root 'build/wii-tv/launcher/gradle.properties'
+  $transformedManifest = Join-Path $script:Root 'build/wii-tv/launcher/app/src/main/AndroidManifest.xml'
 
   if (-not (Test-Path $transformedConfig)) { throw "config.xml was not created" }
   if (-not (Test-Path $transformedJava)) { throw "WiiMenuActivity.java was not created" }
+  if (-not (Test-Path $transformedManifest)) { throw "AndroidManifest.xml was not created" }
   
   $xml = [xml](Get-Content -Raw $transformedConfig)
   $dither = $xml.SelectSingleNode("/resources/bool[@name='dither_background']").InnerText
@@ -123,8 +128,18 @@ try {
   if ($dither -ne 'false' -or $reducedMotion -ne 'true') { throw "Hardware optimization XML flags not set" }
 
   $javaCode = Get-Content -Raw $transformedJava
-  if ($javaCode -notmatch 'android\.settings\.LEANBACK_SETTINGS' -or $javaCode -notmatch 'com\.amazon\.tv\.settings') {
-    throw "Fire TV Settings fallback not patched into Java"
+  if ($javaCode -match 'android\.settings\.LEANBACK_SETTINGS') {
+    throw "Settings patch still uses the invalid action android.settings.LEANBACK_SETTINGS"
+  }
+  if ($javaCode -notmatch 'android\.intent\.category\.LEANBACK_SETTINGS' -or $javaCode -notmatch 'Intent\.ACTION_MAIN') {
+    throw "Fire TV Settings fallback must use ACTION_MAIN + LEANBACK_SETTINGS category"
+  }
+  if ($javaCode -notmatch 'com\.amazon\.tv\.settings\.v2') {
+    throw "Fire TV Settings fallback must try com.amazon.tv.settings.v2"
+  }
+  $manifestCode = Get-Content -Raw $transformedManifest
+  if ($manifestCode -notmatch 'android\.intent\.category\.LEANBACK_SETTINGS' -or $manifestCode -notmatch 'com\.amazon\.tv\.settings\.v2') {
+    throw "Manifest queries missing Fire TV Settings visibility entries"
   }
   if ($javaCode -notmatch 'CATEGORY_LAUNCHER') {
     throw "Hybrid Leanback + standard launcher discovery not patched into Java"
@@ -410,7 +425,7 @@ $mockDisabled = @()
 $listPath = Join-Path $script:Root 'third_party/dumbtv/data/fireos/packages.txt'
 $neverPath = Join-Path $script:Root 'third_party/dumbtv/data/fireos/never-disable.txt'
 $protected = @(Get-Content $neverPath | ForEach-Object { ($_ -split '#')[0].Trim() } | Where-Object { $_ -match '^[a-zA-Z][A-Za-z0-9_.]+$' })
-$knownCritical = @('com.amazon.firehomestarter','com.amazon.tv.launcher','com.amazon.device.software.ota', 'com.amazon.tv.settings','com.amazon.venezia','com.amazon.avod.thirdpartyclient')
+$knownCritical = @('com.amazon.firehomestarter','com.amazon.tv.launcher','com.amazon.device.software.ota', 'com.amazon.tv.settings','com.amazon.tv.settings.v2','com.amazon.tv.settings.core','com.amazon.venezia','com.amazon.avod.thirdpartyclient','com.amazon.device.rdm')
 $stock = @('com.amazon.vizzini','com.amazon.vizzini.ftvcds','com.amazon.cloud9')
 $protected += $knownCritical + $stock + $mockThirdParty + @('io.github.firestickwii','com.phlox.tvwebbrowser')
 
@@ -419,8 +434,8 @@ foreach ($line in (Get-Content $listPath)) {
   $name = ($line -split '#')[0].Trim()
   if ($name -notmatch '^[a-zA-Z][a-zA-Z0-9_.]+$') { continue }
   if ($mockInstalled -notcontains $name -or $mockDisabled -contains $name -or $protected -contains $name) { continue }
-  if ($name -match '(?i)(bluetooth|wifi|remote|settings|webview|casting|mirroring|launcher|appstore|inputmethod|cec|vizzini)') { continue }
-  if ($name -match '(?i)(ota|forcedotaupdate|firebat)') { continue }
+  if ($name -match '(?i)(bluetooth|wi.?fi|remote|settings|webview|casting|mirroring|launcher|appstore|inputmethod|cec|vizzini|silk|systemui)') { continue }
+  if ($name -match '(?i)(ota|forcedotaupdate|firebat|update)') { continue }
   $plannedPackages += $name
 }
 
@@ -442,39 +457,144 @@ if ($plannedPackages -contains 'com.amazon.aca' -or $plannedPackages -contains '
   Record-Test "Debloat-Safety" "Safe debloat candidates not identified" "FAIL"
 }
 
-# TEST: Debloat Journaling & Restore Resilience
-$testStateDir = Join-Path $testEnvDir 'state'
-New-Item -ItemType Directory -Force -Path $testStateDir | Out-Null
-$testJournal = Join-Path $testStateDir 'disabled-by-firestick-wii.txt'
-@('com.amazon.aca', 'com.amazon.advertising.service') | Set-Content -Encoding UTF8 $testJournal
+# TEST: restore.ps1 must revive a device-bound journal through the mock ADB pipeline
+$liveStateDir = Join-Path $script:Root 'state'
+if (Test-Path $liveStateDir) { Remove-Item -Recurse -Force $liveStateDir }
+New-Item -ItemType Directory -Force -Path $liveStateDir | Out-Null
+$liveJournal = Join-Path $liveStateDir 'disabled-by-firestick-wii.txt'
+@(
+  '# adb-serial=AFT_S3L36N'
+  '# build-fingerprint=Amazon/sheldon/sheldon:9/TEST/1:user/amz-p,release-keys'
+  'com.amazon.aca'
+  'com.amazon.advertising.service'
+) | Set-Content -Encoding UTF8 $liveJournal
 
 try {
   $res = Run-WithMockAdb {
-    # Test restore using mock adb
-    $state = Join-Path $script:Root 'build/test-env/state'
-    $log = Join-Path $state 'disabled-by-firestick-wii.txt'
-    if (Test-Path $log) {
-      $pkgs = @(Get-Content $log | ForEach-Object { $_.Trim() } | Where-Object { $_ -match '^[a-zA-Z][a-zA-Z0-9_.]+$' } | Select-Object -Unique)
-      $failed = @()
-      foreach($pkg in $pkgs) {
-        $out = RunNative 'adb' @('-s', 'AFT_TEST', 'shell', 'pm', 'enable', '--user', '0', $pkg)
-      }
-      Rename-Item $log ('disabled-restored-' + (Get-Date -Format 'yyyyMMdd-HHmmss') + '.txt')
+    & "$script:Root/scripts/restore.ps1"
+    if (-not (Test-Path $liveJournal) -and (Get-ChildItem $liveStateDir -Filter 'disabled-restored-*.txt')) {
       'RESTORE_SUCCESS'
+    } else {
+      throw 'restore.ps1 did not archive the recovery journal'
     }
   } @{
+    '^devices -l$' = @{ Out = @('List of devices attached', 'AFT_S3L36N device usb:1-1 product:sheldon'); ExitCode = 0 }
+    'getprop ro\.product\.manufacturer' = @{ Out = @('Amazon'); ExitCode = 0 }
+    'getprop ro\.product\.model' = @{ Out = @('AFTSSS'); ExitCode = 0 }
+    'getprop ro\.build\.version\.sdk' = @{ Out = @('28'); ExitCode = 0 }
+    'getprop ro\.build\.fingerprint' = @{ Out = @('Amazon/sheldon/sheldon:9/TEST/1:user/amz-p,release-keys'); ExitCode = 0 }
     'pm enable --user 0 com\.amazon\.aca' = @{ Out = @('Package com.amazon.aca new state: enabled'); ExitCode = 0 }
     'pm enable --user 0 com\.amazon\.advertising\.service' = @{ Out = @('Package com.amazon.advertising.service new state: enabled'); ExitCode = 0 }
   }
 
   if ($res.Output -contains 'RESTORE_SUCCESS') {
-    Record-Test "Debloat-Safety" "Restore engine safely revives all journaled packages via pm enable" "PASS"
+    Record-Test "Debloat-Safety" "restore.ps1 revives journaled packages through mock ADB" "PASS"
   } else {
-    Record-Test "Debloat-Safety" "Restore engine failed to revive journaled packages" "FAIL" ($res.Errors | Out-String)
+    Record-Test "Debloat-Safety" "restore.ps1 failed to revive journaled packages" "FAIL" (($res.Errors | Out-String) + ($res.Output | Out-String))
   }
 } catch {
-  Record-Test "Debloat-Safety" "Restore engine exception" "FAIL" $_.Exception.Message
+  Record-Test "Debloat-Safety" "restore.ps1 exception" "FAIL" $_.Exception.Message
 }
+
+# TEST: restore.ps1 must refuse a journal bound to a different device
+@(
+  '# adb-serial=OTHER_DEVICE'
+  '# build-fingerprint=Amazon/sheldon/sheldon:9/TEST/1:user/amz-p,release-keys'
+  'com.amazon.aca'
+) | Set-Content -Encoding UTF8 $liveJournal
+try {
+  $res = Run-WithMockAdb {
+    & "$script:Root/scripts/restore.ps1"
+  } @{
+    '^devices -l$' = @{ Out = @('List of devices attached', 'AFT_S3L36N device usb:1-1 product:sheldon'); ExitCode = 0 }
+    'getprop ro\.product\.manufacturer' = @{ Out = @('Amazon'); ExitCode = 0 }
+    'getprop ro\.product\.model' = @{ Out = @('AFTSSS'); ExitCode = 0 }
+    'getprop ro\.build\.version\.sdk' = @{ Out = @('28'); ExitCode = 0 }
+    'getprop ro\.build\.fingerprint' = @{ Out = @('Amazon/sheldon/sheldon:9/TEST/1:user/amz-p,release-keys'); ExitCode = 0 }
+    'pm enable --user 0 com\.amazon\.aca' = @{ Out = @('Package com.amazon.aca new state: enabled'); ExitCode = 0 }
+  }
+  if ($res.Errors.Count -gt 0 -and (($res.Errors[0].Exception.Message + ' ' + ($res.Errors[0] | Out-String)) -match 'another ADB device/firmware')) {
+    Record-Test "Debloat-Safety" "restore.ps1 refuses a journal bound to another device" "PASS"
+  } else {
+    Record-Test "Debloat-Safety" "restore.ps1 wrong-device journal" "FAIL" "Did not refuse mismatched recovery journal"
+  }
+} catch {
+  Record-Test "Debloat-Safety" "restore.ps1 wrong-device journal" "FAIL" $_.Exception.Message
+}
+
+# TEST: apply-debloat.ps1 must refuse a plan bound to a different ADB target
+$fingerprint = 'Amazon/sheldon/sheldon:9/TEST/1:user/amz-p,release-keys'
+'OTHER_DEVICE' | Set-Content -Encoding ASCII (Join-Path $liveStateDir 'debloat-device.txt')
+$fingerprint | Set-Content -Encoding UTF8 (Join-Path $liveStateDir 'debloat-fingerprint.txt')
+@([pscustomobject]@{Package='com.amazon.aca'; Category='Alexa'}) | Export-Csv -Path (Join-Path $liveStateDir 'debloat-plan.csv') -NoTypeInformation -Encoding UTF8
+foreach ($gate in @('browser-tested.ok','mirroring-tested.ok','launcher-tested.ok')) {
+  @("adb-serial=AFT_S3L36N","build-fingerprint=$fingerprint","test=$gate") | Set-Content -Encoding ASCII (Join-Path $liveStateDir $gate)
+}
+try {
+  $res = Run-WithMockAdb {
+    & "$script:Root/scripts/apply-debloat.ps1"
+  } @{
+    '^devices -l$' = @{ Out = @('List of devices attached', 'AFT_S3L36N device usb:1-1 product:sheldon'); ExitCode = 0 }
+    'getprop ro\.product\.manufacturer' = @{ Out = @('Amazon'); ExitCode = 0 }
+    'getprop ro\.product\.model' = @{ Out = @('AFTSSS'); ExitCode = 0 }
+    'getprop ro\.build\.version\.sdk' = @{ Out = @('28'); ExitCode = 0 }
+    'getprop ro\.build\.fingerprint' = @{ Out = @($fingerprint); ExitCode = 0 }
+  }
+  if ($res.Errors.Count -gt 0 -and $res.Errors[0].Exception.Message -match 'different ADB target') {
+    Record-Test "Debloat-Safety" "apply-debloat.ps1 refuses a plan bound to another device" "PASS"
+  } else {
+    Record-Test "Debloat-Safety" "apply-debloat.ps1 wrong-device plan" "FAIL" "Did not refuse mismatched debloat plan"
+  }
+} catch {
+  Record-Test "Debloat-Safety" "apply-debloat.ps1 wrong-device plan" "FAIL" $_.Exception.Message
+}
+
+# TEST: apply-debloat.ps1 must refuse a CSV package outside the reviewed catalog
+'AFT_S3L36N' | Set-Content -Encoding ASCII (Join-Path $liveStateDir 'debloat-device.txt')
+@([pscustomobject]@{Package='com.evil.injected'; Category='Optional debloat'}) | Export-Csv -Path (Join-Path $liveStateDir 'debloat-plan.csv') -NoTypeInformation -Encoding UTF8
+try {
+  $res = Run-WithMockAdb {
+    & "$script:Root/scripts/apply-debloat.ps1"
+  } @{
+    '^devices -l$' = @{ Out = @('List of devices attached', 'AFT_S3L36N device usb:1-1 product:sheldon'); ExitCode = 0 }
+    'getprop ro\.product\.manufacturer' = @{ Out = @('Amazon'); ExitCode = 0 }
+    'getprop ro\.product\.model' = @{ Out = @('AFTSSS'); ExitCode = 0 }
+    'getprop ro\.build\.version\.sdk' = @{ Out = @('28'); ExitCode = 0 }
+    'getprop ro\.build\.fingerprint' = @{ Out = @($fingerprint); ExitCode = 0 }
+    'pm list packages -3' = @{ Out = @('package:com.netflix.ninja'); ExitCode = 0 }
+  }
+  if ($res.Errors.Count -gt 0 -and $res.Errors[0].Exception.Message -match 'outside reviewed source catalog') {
+    Record-Test "Debloat-Safety" "apply-debloat.ps1 refuses packages outside the reviewed catalog" "PASS"
+  } else {
+    Record-Test "Debloat-Safety" "apply-debloat.ps1 catalog escape" "FAIL" (($res.Errors | Out-String) + ($res.Output | Out-String))
+  }
+} catch {
+  Record-Test "Debloat-Safety" "apply-debloat.ps1 catalog escape" "FAIL" $_.Exception.Message
+}
+
+# TEST: verify.ps1 must not assign the read-only $HOME automatic variable
+try {
+  $res = Run-WithMockAdb {
+    & "$script:Root/scripts/verify.ps1"
+    'VERIFY_SUCCESS'
+  } @{
+    '^devices -l$' = @{ Out = @('List of devices attached', 'AFT_S3L36N device usb:1-1 product:sheldon'); ExitCode = 0 }
+    'getprop ro\.product\.manufacturer' = @{ Out = @('Amazon'); ExitCode = 0 }
+    'getprop ro\.product\.model' = @{ Out = @('AFTSSS'); ExitCode = 0 }
+    'getprop ro\.build\.version\.sdk' = @{ Out = @('28'); ExitCode = 0 }
+    'pm list packages' = @{ Out = @('package:io.github.firestickwii', 'package:com.phlox.tvwebbrowser'); ExitCode = 0 }
+    'resolve-activity' = @{ Out = @('com.amazon.tv.launcher/.ui.HomeActivity_vNext'); ExitCode = 0 }
+  }
+  if ($res.Output -contains 'VERIFY_SUCCESS') {
+    Record-Test "Debloat-Safety" "verify.ps1 completes on PowerShell 7 without clobbering HOME" "PASS"
+  } else {
+    Record-Test "Debloat-Safety" "verify.ps1 crashed or failed" "FAIL" (($res.Errors | Out-String) + ($res.Output | Out-String))
+  }
+} catch {
+  Record-Test "Debloat-Safety" "verify.ps1 exception" "FAIL" $_.Exception.Message
+}
+
+if (Test-Path $liveStateDir) { Remove-Item -Recurse -Force $liveStateDir }
 
 # ---------------------------------------------------------
 # SUMMARY REPORT

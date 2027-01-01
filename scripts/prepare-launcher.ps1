@@ -31,21 +31,49 @@ $doc.Save($config)
 # Keep original Java namespace while using a unique install identity through upstream Gradle property.
 $gradleProp=Join-Path $dest 'launcher/gradle.properties'
 Add-Content -Encoding ascii -Path $gradleProp -Value "`nlauncherApplicationId=io.github.firestickwii"
-# Fire TV fallback: the default settings intent is not always exported on Fire OS.
+# Fire TV fallback: ACTION_SETTINGS resolves to a CTS stub that reopens Amazon Home.
+# The real TV settings screen is MAIN + LEANBACK_SETTINGS (see vendored dumbtv GOTCHAS).
 $java=Join-Path $dest 'launcher/app/src/main/java/com/gathin/tvhome/WiiMenuActivity.java'
 $j=[IO.File]::ReadAllText($java).Replace("`r`n", "`n")
 $needle='open(new Intent(Settings.ACTION_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));'
 if (-not $j.Contains($needle)) { throw 'Upstream Java changed: Settings action not found, refusing partial adaptation.' }
 $replacement=@'
         try {
-            startActivity(new Intent("android.settings.LEANBACK_SETTINGS").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+            Intent tvSettings = new Intent(Intent.ACTION_MAIN)
+                    .addCategory("android.intent.category.LEANBACK_SETTINGS")
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            if (tvSettings.resolveActivity(getPackageManager()) != null) {
+                startActivity(tvSettings);
+            } else {
+                throw new ActivityNotFoundException("LEANBACK_SETTINGS");
+            }
         } catch (ActivityNotFoundException | SecurityException ignored) {
-            Intent fallback = getPackageManager().getLaunchIntentForPackage("com.amazon.tv.settings");
+            Intent fallback = getPackageManager().getLaunchIntentForPackage("com.amazon.tv.settings.v2");
+            if (fallback == null) fallback = getPackageManager().getLaunchIntentForPackage("com.amazon.tv.settings");
             if (fallback != null) open(fallback.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
             else open(new Intent(Settings.ACTION_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
         }
 '@
 $j=$j.Replace($needle,$replacement.TrimEnd())
+# Android 11+ package visibility: implicit LEANBACK_SETTINGS and Amazon Settings packages
+# must be declared or resolveActivity/startActivity cannot see them (targetSdk 34).
+$manifest=Join-Path $dest 'launcher/app/src/main/AndroidManifest.xml'
+$manifestText=[IO.File]::ReadAllText($manifest).Replace("`r`n", "`n")
+if ($manifestText -notmatch '</queries>') { throw 'Upstream manifest changed: <queries> block missing, refusing partial adaptation.' }
+if ($manifestText -notmatch 'android\.intent\.category\.LEANBACK_SETTINGS') {
+  $queriesInsert=@'
+        <intent>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.LEANBACK_SETTINGS" />
+        </intent>
+        <package android:name="com.amazon.tv.settings.v2" />
+        <package android:name="com.amazon.tv.settings" />
+        <package android:name="com.amazon.tv.launcher" />
+
+'@
+  $manifestText=$manifestText.Replace('    </queries>', ($queriesInsert + '    </queries>'))
+  [IO.File]::WriteAllText($manifest,$manifestText,(New-Object System.Text.UTF8Encoding $false))
+}
 # Also expose ordinary launchable apps (not just LEANBACK): TV Bro and receivers may be ordinary apps.
 $old='List<ResolveInfo> found = pm.queryIntentActivities(query, 0);'
 $new=@'
